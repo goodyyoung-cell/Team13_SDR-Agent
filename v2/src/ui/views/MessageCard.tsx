@@ -2,37 +2,13 @@ import { useEffect, useState } from "react";
 import { approveMessage, gmailComposeUrl, markSent, rejectMessage, reviseMessage } from "../../lib/actions";
 import { db } from "../../lib/store";
 import type { Fact, Lead, Message, Revision } from "../../lib/types";
-import { openTab } from "../browser";
-import { AgentProgress, Citations, Empty, kstTime, ScoreBadge, useToast } from "../components";
-import { useAgentRun, useLive } from "../hooks";
-import { useNav } from "../nav";
+import { insertIntoGmailReply, openTab } from "../browser";
+import { Citations, kstTime, useToast } from "../components";
+import { useAgent, useLive } from "../hooks";
 
-export function Approvals() {
-  const { data } = useLive(async () => {
-    const msgs = await db.list<Message>("message", (m) => m.status === "pending_approval" || m.status === "approved");
-    return msgs.sort((a, b) => a.created_at.localeCompare(b.created_at));
-  });
-  if (!data) return null;
-  const approved = data.filter((m) => m.status === "approved");
-  const pending = data.filter((m) => m.status === "pending_approval");
-  return (
-    <div className="view">
-      <p className="muted small">AI가 쓴 메일은 사람이 승인해야 나갑니다. 승인하면 Gmail 작성창이 열리고, 보내기 버튼은 담당자가 직접 누릅니다.</p>
-      {approved.length > 0 && <h3 className="section-title">발송 확인 ({approved.length})</h3>}
-      {approved.map((m) => (
-        <MessageCard key={m.id} message={m} showLead />
-      ))}
-      <h3 className="section-title">승인 대기 ({pending.length})</h3>
-      {!pending.length && <Empty>승인할 메일이 없습니다. 리드에서 첫 메일 초안을 만들어 보세요.</Empty>}
-      {pending.map((m) => (
-        <MessageCard key={m.id} message={m} showLead />
-      ))}
-    </div>
-  );
-}
-
-export function MessageCard({ message, showLead }: { message: Message; showLead?: boolean }) {
-  const nav = useNav();
+/** AI가 쓴 메일 한 통. 사람이 고치거나 대화로 다시 쓰게 하고, 승인해야 Gmail로 넘어간다.
+ *  첫 메일은 Gmail 새 작성창으로, 답장에 대한 답변은 열어 둔 스레드의 답장 창으로 넣는다. 보내기는 사람이 누른다. */
+export function MessageCard({ message }: { message: Message }) {
   const toast = useToast();
   const [subject, setSubject] = useState(message.subject);
   const [body, setBody] = useState(message.body);
@@ -51,21 +27,26 @@ export function MessageCard({ message, showLead }: { message: Message; showLead?
   const lead = data?.lead;
   const pending = message.status === "pending_approval";
   const edited = subject !== message.subject || body !== message.body;
+  const isAnswer = message.kind === "answer";
 
-  const openGmail = (s = subject, b = body) => openTab(gmailComposeUrl(lead?.email ?? "", s, b));
+  const toGmail = async (s: string, b: string) => {
+    if (isAnswer) {
+      if (await insertIntoGmailReply(b)) return toast("Gmail 답장 창에 넣었습니다. 확인하고 보내기를 눌러 주세요.");
+      await navigator.clipboard.writeText(b).catch(() => undefined);
+      return toast("답장 창을 찾지 못해 본문을 복사했습니다. Gmail에서 답장을 누르고 붙여 넣어 주세요.", "err");
+    }
+    await openTab(gmailComposeUrl(lead?.email ?? "", s, b));
+    toast("Gmail 작성창을 열었습니다. 확인하고 보내기를 눌러 주세요.");
+  };
 
   return (
     <div className={`card msg ${message.status}`}>
       <div className="row">
-        <span className={`pill ${message.kind}`}>{message.kind === "initial" ? "첫 메일" : "답장에 대한 답변"}</span>
-        {showLead && lead && (
-          <button className="link grow left" onClick={() => nav.openLead(lead.id)}>
-            <ScoreBadge score={lead.score} /> {lead.company_name} · {lead.name} {lead.title}
-          </button>
-        )}
-        <span className="muted small">{kstTime(message.created_at)}</span>
+        <span className={`pill ${message.kind}`}>{isAnswer ? "답장에 대한 답변" : "첫 메일"}</span>
+        <span className="grow" />
+        <span className={`badge ${pending ? "st-awaiting_approval" : "st-contacted"}`}>{pending ? "승인 대기" : message.status === "approved" ? "승인됨 · 보내기 전" : "보냄"}</span>
       </div>
-      <div className="muted small">받는 사람: {lead?.email ?? "(이메일 없음)"}</div>
+      <div className="muted small">받는 사람: {lead?.email ?? "(이메일 없음 — Gmail에서 적어 주세요)"}</div>
       {pending ? (
         <>
           <input className="subject" value={subject} onChange={(e) => setSubject(e.target.value)} aria-label="제목" />
@@ -84,7 +65,7 @@ export function MessageCard({ message, showLead }: { message: Message; showLead?
       </details>
       {!!message.applied_lessons?.length && (
         <details>
-          <summary className="small">지난 피드백에서 배운 작성 지침 {message.applied_lessons.length}개를 반영한 초안입니다</summary>
+          <summary className="small">지난 피드백에서 배운 작성 지침 {message.applied_lessons.length}개를 반영했습니다</summary>
           <ul className="small">
             {message.applied_lessons.map((l) => (
               <li key={l.id}>{l.text}</li>
@@ -106,15 +87,14 @@ export function MessageCard({ message, showLead }: { message: Message; showLead?
               onClick={async () => {
                 try {
                   const r = await approveMessage(message.id, { subject, body });
-                  openGmail(r.message.subject, r.message.body);
-                  toast("승인했습니다. Gmail 작성창에서 확인하고 보내 주세요.");
+                  await toGmail(r.message.subject, r.message.body);
                   r.learning.then((x) => x?.saved.length && toast(`고친 내용에서 작성 지침 ${x.saved.length}개를 배웠습니다`));
                 } catch (e: any) {
                   toast(e.message, "err");
                 }
               }}
             >
-              승인하고 Gmail에서 열기
+              {isAnswer ? "승인하고 답장 창에 넣기" : "승인하고 Gmail에서 열기"}
             </button>
           </div>
           {rejecting && (
@@ -137,20 +117,20 @@ export function MessageCard({ message, showLead }: { message: Message; showLead?
               </div>
             </div>
           )}
-          {message.kind === "initial" && <FeedbackBox message={message} />}
+          {!isAnswer && <FeedbackBox message={message} />}
         </>
-      ) : (
+      ) : message.status === "approved" ? (
         <div className="row mt">
-          <span className="small grow">Gmail에서 보내셨나요? 보낸 것으로 표시하면 1시간 뒤 전화 팔로업 과제가 생깁니다.</span>
-          <button className="btn small" onClick={() => openGmail(message.subject, message.body)}>
-            Gmail 다시 열기
+          <span className="small grow">Gmail에서 보내셨나요?{!isAnswer && " 보낸 것으로 표시하면 1시간 뒤 전화 팔로업 스크립트를 준비합니다."}</span>
+          <button className="btn small" onClick={() => toGmail(message.subject, message.body)}>
+            {isAnswer ? "다시 넣기" : "Gmail 다시 열기"}
           </button>
           <button
             className="btn small primary"
             onClick={async () => {
               try {
                 const r = await markSent(message.id);
-                toast(r.call ? `보낸 것으로 기록했습니다. 전화 팔로업: ${kstTime(r.call.due_at)}` : "보낸 것으로 기록했습니다");
+                toast(r.call ? `보낸 것으로 기록했습니다. 전화 팔로업 권장 시각: ${kstTime(r.call.due_at)}` : "보낸 것으로 기록했습니다");
                 r.scripting?.then(() => toast("콜 스크립트를 준비했습니다"));
               } catch (e: any) {
                 toast(e.message, "err");
@@ -160,6 +140,8 @@ export function MessageCard({ message, showLead }: { message: Message; showLead?
             보냄으로 표시
           </button>
         </div>
+      ) : (
+        <p className="muted small">보낸 시각 {kstTime(message.sent_at)}</p>
       )}
     </div>
   );
@@ -168,7 +150,7 @@ export function MessageCard({ message, showLead }: { message: Message; showLead?
 /** 대화형 피드백: 승인 전 초안을 "이렇게 고쳐 줘"라고 말해 다시 쓰게 하고, 원하면 다음 초안부터 쓸 작성 지침으로 남긴다 */
 function FeedbackBox({ message }: { message: Message }) {
   const toast = useToast();
-  const agent = useAgentRun();
+  const agent = useAgent();
   const [text, setText] = useState("");
   const [save, setSave] = useState(true);
   const { data: history } = useLive(async () => (await db.list<Revision>("revision", (r) => r.message_id === message.id)).sort((a, b) => a.created_at.localeCompare(b.created_at)), [message.id]);
@@ -209,7 +191,6 @@ function FeedbackBox({ message }: { message: Message }) {
           {agent.state.busy ? "다시 쓰는 중…" : "다시 쓰기"}
         </button>
       </div>
-      <AgentProgress state={agent.state} onCancel={agent.cancel} onClose={agent.clear} />
       <p className="muted small">다시 써도 발송되지 않고 승인을 기다립니다. 근거 규칙과 수신 거부 안내는 그대로 지켜집니다.</p>
     </section>
   );

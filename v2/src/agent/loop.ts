@@ -85,71 +85,91 @@ export async function runAgent(llm: LLM, system: string, goal: string, tools: To
   let stepNo = 0;
   let lastText = "";
 
+  const finals = tools.filter((t) => t.terminal);
+
+  /** LLM 한 번 부르고, 고른 도구를 실행한다. 끝났으면 결과를, 아니면 null을 돌려준다 */
+  const turn = async (turnSpecs: ToolSpec[]): Promise<AgentResult | null> => {
+    if (opts.signal?.aborted) throw new Error("사용자가 중단했습니다");
+    const t0 = performance.now();
+    const resp = await llm.chat(sys, messages, turnSpecs, opts.max_tokens ?? 8000, opts.signal);
+    lastText = resp.text || lastText;
+    const llmStep: Step = {
+      step_no: ++stepNo,
+      kind: "llm",
+      text: resp.text,
+      output: { tool_calls: resp.tool_calls.map((c) => ({ name: c.name, args: c.args })) },
+      duration_ms: Math.round(performance.now() - t0),
+    };
+    await log.step(llmStep);
+    opts.onStep?.(llmStep);
+    messages.push({ role: "assistant", text: resp.text, tool_calls: resp.tool_calls, raw: resp.raw, provider: llm.provider });
+
+    if (!resp.tool_calls.length) {
+      await log.finish("succeeded", "finished", resp.text);
+      return { status: "succeeded", stop_reason: "finished", final_text: resp.text, steps: stepNo, run_id: log.run.id };
+    }
+
+    // 한 응답 안의 여러 도구 호출은 함께 실행한다 (예: 홈페이지와 뉴스 검색 동시에)
+    const allowed = new Set(turnSpecs.map((t) => t.name));
+    const outcomes = await Promise.all(
+      resp.tool_calls.map(async (call) => {
+        const tool = allowed.has(call.name) ? byName.get(call.name) : undefined;
+        const t1 = performance.now();
+        let output: any;
+        let isError = false;
+        if (resp.truncated) {
+          output = { error: "응답이 최대 길이에서 잘려 이 호출의 입력이 불완전합니다. 내용을 더 짧게 줄여서 다시 호출하세요." };
+          isError = true;
+        } else if (!tool) {
+          output = { error: `지금 쓸 수 없는 도구입니다: ${call.name}. 사용 가능: ${[...allowed].join(", ")}` };
+          isError = true;
+        } else {
+          try {
+            output = await tool.fn(call.args ?? {});
+          } catch (e: any) {
+            // 도구 오류는 LLM에게 알려 다른 방법을 찾게 한다
+            output = { error: `${e?.name ?? "Error"}: ${e?.message ?? e}` };
+            isError = true;
+          }
+        }
+        return { call, tool, output: output ?? null, isError, ms: Math.round(performance.now() - t1) };
+      }),
+    );
+
+    const results: ToolResult[] = [];
+    let terminalHit = false;
+    let terminalOutput: any;
+    for (const o of outcomes) {
+      const step: Step = { step_no: ++stepNo, kind: "tool", tool_name: o.call.name, input: o.call.args, output: o.output, is_error: o.isError, duration_ms: o.ms };
+      await log.step(step);
+      opts.onStep?.(step);
+      results.push({ call_id: o.call.id, name: o.call.name, content: o.output, is_error: o.isError });
+      if (o.tool?.terminal && !o.isError) {
+        terminalHit = true;
+        terminalOutput = o.output;
+      }
+    }
+    messages.push({ role: "tool", tool_results: results });
+    if (terminalHit) {
+      await log.finish("succeeded", "terminal_tool", lastText);
+      return { status: "succeeded", stop_reason: "terminal_tool", final_text: lastText, terminal_output: terminalOutput, steps: stepNo, run_id: log.run.id };
+    }
+    return null;
+  };
+
   try {
     for (let i = 0; i < maxSteps; i++) {
-      if (opts.signal?.aborted) throw new Error("사용자가 중단했습니다");
-      const t0 = performance.now();
-      const resp = await llm.chat(sys, messages, specs, opts.max_tokens ?? 8000, opts.signal);
-      lastText = resp.text || lastText;
-      const llmStep: Step = {
-        step_no: ++stepNo,
-        kind: "llm",
-        text: resp.text,
-        output: { tool_calls: resp.tool_calls.map((c) => ({ name: c.name, args: c.args })) },
-        duration_ms: Math.round(performance.now() - t0),
-      };
-      await log.step(llmStep);
-      opts.onStep?.(llmStep);
-      messages.push({ role: "assistant", text: resp.text, tool_calls: resp.tool_calls, raw: resp.raw, provider: llm.provider });
-
-      if (!resp.tool_calls.length) {
-        await log.finish("succeeded", "finished", resp.text);
-        return { status: "succeeded", stop_reason: "finished", final_text: resp.text, steps: stepNo, run_id: log.run.id };
-      }
-
-      // 한 응답 안의 여러 도구 호출은 함께 실행한다 (예: 홈페이지와 뉴스 검색 동시에)
-      const outcomes = await Promise.all(
-        resp.tool_calls.map(async (call) => {
-          const tool = byName.get(call.name);
-          const t1 = performance.now();
-          let output: any;
-          let isError = false;
-          if (resp.truncated) {
-            output = { error: "응답이 최대 길이에서 잘려 이 호출의 입력이 불완전합니다. 내용을 더 짧게 줄여서 다시 호출하세요." };
-            isError = true;
-          } else if (!tool) {
-            output = { error: `없는 도구입니다: ${call.name}. 사용 가능: ${[...byName.keys()].join(", ")}` };
-            isError = true;
-          } else {
-            try {
-              output = await tool.fn(call.args ?? {});
-            } catch (e: any) {
-              // 도구 오류는 LLM에게 알려 다른 방법을 찾게 한다
-              output = { error: `${e?.name ?? "Error"}: ${e?.message ?? e}` };
-              isError = true;
-            }
-          }
-          return { call, tool, output: output ?? null, isError, ms: Math.round(performance.now() - t1) };
-        }),
-      );
-
-      const results: ToolResult[] = [];
-      let terminalHit = false;
-      let terminalOutput: any;
-      for (const o of outcomes) {
-        const step: Step = { step_no: ++stepNo, kind: "tool", tool_name: o.call.name, input: o.call.args, output: o.output, is_error: o.isError, duration_ms: o.ms };
-        await log.step(step);
-        opts.onStep?.(step);
-        results.push({ call_id: o.call.id, name: o.call.name, content: o.output, is_error: o.isError });
-        if (o.tool?.terminal && !o.isError) {
-          terminalHit = true;
-          terminalOutput = o.output;
-        }
-      }
-      messages.push({ role: "tool", tool_results: results });
-      if (terminalHit) {
-        await log.finish("succeeded", "terminal_tool", lastText);
-        return { status: "succeeded", stop_reason: "terminal_tool", final_text: lastText, terminal_output: terminalOutput, steps: stepNo, run_id: log.run.id };
+      const r = await turn(specs);
+      if (r) return r;
+    }
+    // 단계 한도에 닿았는데 결과를 제출하지 않았다 → 더 조사하지 말고 지금까지 확인한 것으로 제출하게 한다 (최대 2번)
+    if (finals.length) {
+      const names = finals.map((t) => t.name).join(" 또는 ");
+      messages.push({ role: "user", text: `단계 한도에 도달했습니다. 더 조사하지 말고, 지금까지 도구로 확인한 내용만으로 ${names}를 지금 바로 호출하세요. 확인하지 못한 항목은 비워 두세요.` });
+      const finalSpecs = specs.filter((t) => finals.some((f) => f.name === t.name));
+      for (let k = 0; k < 2; k++) {
+        const r = await turn(finalSpecs);
+        if (r) return r;
       }
     }
     await log.finish("stopped", "max_steps", lastText);

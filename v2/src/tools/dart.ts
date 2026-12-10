@@ -42,7 +42,7 @@ export function parseCorpCodes(xml: string): Corp[] {
 
 export class DartClient {
   private corps: Corp[] | null = null;
-  constructor(private apiKey: string, private fetcher: typeof fetch = fetch) {}
+  constructor(private apiKey: string, private fetcher: typeof fetch = (...a) => fetch(...a)) {}
 
   private async getJson(path: string, params: Record<string, string>) {
     const q = new URLSearchParams({ crtfc_key: this.apiKey, ...params });

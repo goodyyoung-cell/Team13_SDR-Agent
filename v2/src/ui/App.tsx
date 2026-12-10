@@ -1,97 +1,81 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { db, getSettings, saveSettings } from "../lib/store";
-import type { CallTask, Message, Settings as S } from "../lib/types";
-import { useToast } from "./components";
-import { useLive } from "./hooks";
-import { NavCtx, type View } from "./nav";
+import type { Run, Settings as S } from "../lib/types";
+import { isGmail } from "./browser";
+import { AgentProgress, useToast } from "./components";
+import { AgentProvider, useActivePage, useAgent, useLive } from "./hooks";
 import { Settings } from "./Settings";
-import { Approvals } from "./views/Approvals";
-import { Calls } from "./views/Calls";
-import { Home } from "./views/Home";
-import { Leads } from "./views/Leads";
-import { Lessons, Runs } from "./views/Runs";
+import { CompanyPanel } from "./views/Company";
+import { GmailPanel } from "./views/Gmail";
+import { StartPanel } from "./views/Start";
 
-const TABS: { id: View; label: string }[] = [
-  { id: "home", label: "홈" },
-  { id: "leads", label: "리드" },
-  { id: "approvals", label: "승인" },
-  { id: "calls", label: "전화" },
-  { id: "runs", label: "기록" },
-  { id: "lessons", label: "지침" },
-];
-
+/** 사이드 패널 하나. 탭·메뉴 없이, 지금 보는 페이지에 따라 할 일이 바뀐다:
+ *  회사 홈페이지·기사 → 리서치·첫 메일 / Gmail → 답장 분류·답변 / 그 밖 → 쓰는 법과 최근 회사 */
 export function App() {
-  const [view, setView] = useState<View>("home");
-  const [leadId, setLeadId] = useState<string | null>(null);
-  const nav = useMemo(
-    () => ({
-      view,
-      leadId,
-      go: (v: View, id: string | null = null) => {
-        setView(v);
-        setLeadId(id);
-        document.querySelector(".main")?.scrollTo(0, 0);
-      },
-      openLead: (id: string) => {
-        setView("leads");
-        setLeadId(id);
-        document.querySelector(".main")?.scrollTo(0, 0);
-      },
-    }),
-    [view, leadId],
+  return (
+    <AgentProvider>
+      <Panel />
+    </AgentProvider>
   );
-  const { data: counts } = useLive(async () => {
-    const [msgs, calls, s] = await Promise.all([db.list<Message>("message", (m) => m.status === "pending_approval" || m.status === "approved"), db.list<CallTask>("call", (c) => c.status === "scheduled"), getSettings()]);
-    return { approvals: msgs.length, due: calls.filter((c) => new Date(c.due_at) <= new Date()).length, s };
-  });
+}
 
-  // 알림 클릭 → 전화 탭으로
+function Panel() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { page } = useActivePage();
+  const agent = useAgent();
+  const { data: s } = useLive(getSettings);
+
+  // 패널을 닫아 중간에 끊긴 실행은 '실행 중'으로 남지 않게 정리한다 (에이전트는 패널 안에서만 돈다)
   useEffect(() => {
-    const check = async () => {
-      const o = await db.getRaw<any>("ui:open");
-      if (o && Date.now() - o.at < 60000) {
-        await db.setRaw("ui:open", null);
-        nav.go(o.view);
-      }
-    };
-    check();
-    const onCh = (ch: Record<string, chrome.storage.StorageChange>) => ch["ui:open"]?.newValue && check();
-    chrome.storage.onChanged.addListener(onCh);
-    return () => chrome.storage.onChanged.removeListener(onCh);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    db.list<Run>("run", (r) => r.status === "running" && Date.now() - new Date(r.started_at).getTime() > 15 * 60000).then((rs) =>
+      rs.forEach((r) => db.patch<Run>("run", r.id, { status: "failed", stop_reason: "interrupted", error: "사이드 패널이 닫혀 실행이 중단되었습니다", finished_at: r.started_at })),
+    );
   }, []);
 
+  const ctx = !page ? "start" : isGmail(page.url) ? "gmail" : "company";
+  let host = "";
+  try {
+    host = page ? new URL(page.url).hostname.replace(/^www\./, "") : "";
+  } catch {
+    /* 무시 */
+  }
+
   return (
-    <NavCtx.Provider value={nav}>
-      <div className="app">
-        <header className="top">
-          <img src="icons/icon32.png" alt="" width={22} height={22} />
-          <b className="grow">SDR 에이전트</b>
-          {counts?.s && <ProviderSwitch s={counts.s} />}
-          <button className={`icon-btn ${view === "settings" ? "on" : ""}`} title="설정" aria-label="설정" onClick={() => nav.go("settings")}>
-            ⚙︎
-          </button>
-        </header>
-        <nav className="tabs" role="tablist">
-          {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={view === t.id} className={view === t.id ? "on" : ""} onClick={() => nav.go(t.id)}>
-              {t.label}
-              {t.id === "approvals" && !!counts?.approvals && <i className="count">{counts.approvals}</i>}
-              {t.id === "calls" && !!counts?.due && <i className="count alert">{counts.due}</i>}
-            </button>
-          ))}
-        </nav>
-        <main className="main">
-          {view === "home" && <Home />}
-          {view === "leads" && <Leads />}
-          {view === "approvals" && <Approvals />}
-          {view === "calls" && <Calls />}
-          {view === "runs" && <Runs />}
-          {view === "lessons" && <Lessons />}
-          {view === "settings" && <Settings />}
-        </main>
-      </div>
-    </NavCtx.Provider>
+    <div className="app">
+      <header className="top">
+        <img src="icons/icon32.png" alt="" width={22} height={22} />
+        <b className="grow">SDR 에이전트</b>
+        {s && <ProviderSwitch s={s} />}
+        <button className={`icon-btn ${settingsOpen ? "on" : ""}`} title="설정" aria-label="설정" onClick={() => setSettingsOpen((v) => !v)}>
+          ⚙︎
+        </button>
+      </header>
+      {!settingsOpen && (
+        <div className={`ctx-bar ${ctx}`} title={page?.url}>
+          <span className="ctx-dot" />
+          <span className="ellipsis grow">
+            {ctx === "gmail" ? "Gmail" : ctx === "company" ? host : "회사 페이지나 Gmail을 열어 주세요"}
+            {page?.title && ctx !== "start" && <span className="muted"> · {page.title}</span>}
+          </span>
+        </div>
+      )}
+      <main className="main">
+        {(agent.state.busy || agent.state.steps.length > 0 || agent.state.error) && (
+          <div className="view tight">
+            <AgentProgress state={agent.state} onCancel={agent.cancel} onClose={agent.clear} />
+          </div>
+        )}
+        {settingsOpen ? (
+          <Settings onClose={() => setSettingsOpen(false)} />
+        ) : page === undefined || !s ? null : ctx === "gmail" ? (
+          <GmailPanel key={page!.url} page={page!} />
+        ) : ctx === "company" ? (
+          <CompanyPanel key={page!.url} page={page!} />
+        ) : (
+          <StartPanel s={s} onSettings={() => setSettingsOpen(true)} />
+        )}
+      </main>
+    </div>
   );
 }
 

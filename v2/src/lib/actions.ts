@@ -16,7 +16,6 @@ import { ResearchContext, runResearch } from "../workflows/research";
 import { normName } from "../tools/dart";
 import { db, getSettings, nowIso, uid } from "./store";
 import type { CallOutcome, CallTask, Fact, Handoff, Lead, LeadSource, Lesson, Message, Reply, Revision, Settings, Step } from "./types";
-import sampleLeads from "../data/leads.json";
 
 export interface RunHooks {
   onStep?: (s: Step) => void;
@@ -122,19 +121,17 @@ export async function intakeLeads(rows: LeadInput[], channel: Lead["intake_chann
   return out;
 }
 
-export async function loadSampleLeads(limit = 100) {
-  const rows: LeadInput[] = (sampleLeads as any[]).slice(0, limit).map((r) => ({
-    company_name: r.company_name,
-    company_domain: r.company_domain,
-    name: r.name,
-    email: r.email,
-    phone: r.phone,
-    title: r.title,
-    source: r.source,
-    notes: r.notes,
-    inbound_at: new Date(Date.now() - (r.days_ago ?? 0) * 86400000).toISOString(),
-  }));
-  return intakeLeads(rows, "sample");
+/** 지금 보는 페이지를 이 회사와 이어 둔다. 같은 페이지를 다시 열면 같은 회사 카드를 보여 준다 */
+export async function linkPage(leadId: string, url: string) {
+  const lead = await db.get<Lead>("lead", leadId);
+  if (!lead || lead.pages?.includes(url)) return;
+  await db.patch<Lead>("lead", leadId, { pages: [...(lead.pages ?? []), url].slice(-20) });
+}
+
+export async function updateContact(leadId: string, c: { name?: string; title?: string; email?: string }) {
+  const email = c.email?.trim().toLowerCase();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("이메일 형식을 확인해 주세요");
+  return db.patch<Lead>("lead", leadId, { name: c.name?.trim() || undefined, title: c.title?.trim() || undefined, email: email || undefined, updated_at: nowIso() });
 }
 
 // ---------- 모듈 1: 리서치 ----------
@@ -449,11 +446,10 @@ export async function setLessonStatus(id: string, status: Lesson["status"]) {
 }
 
 export async function exportData() {
-  return { exported_at: nowIso(), app: "SDR 에이전트 v2 (Chrome 확장)", data: await db.exportAll() };
+  return { exported_at: nowIso(), app: "SDR 에이전트 v2 (Chrome 확장, 서버 없음)", data: await db.exportAll() };
 }
 
 export async function resetData() {
   await db.clearAll(["settings", "cache:dart_corp_codes"]);
 }
 
-export { todoCounts } from "./todo";

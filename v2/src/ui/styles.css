@@ -205,3 +205,20 @@ label.small input { width: auto; }
 .toast.err { background: #991b1b; }
 .page-card { border-color: #c7d2fe; }
 .gmail-card { border-color: #f9c4c1; }
+
+/* ---------- v2: 지금 보는 화면에 맞춘 패널 ---------- */
+.ctx-bar { display: flex; align-items: center; gap: 6px; padding: 5px 12px; font-size: 12px; background: #fff; border-bottom: 1px solid var(--line); }
+.ctx-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+.ctx-bar.company .ctx-dot { background: var(--teal); }
+.ctx-bar.gmail .ctx-dot { background: #ea4335; }
+.view.tight { padding-bottom: 0; }
+.hero h2 { font-size: 16px; line-height: 1.35; }
+.hero .form { margin-top: 8px; }
+.btn.big { width: 100%; padding: 9px 12px; font-size: 14px; font-weight: 700; }
+.guide { margin: 8px 0 6px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
+.company-head h2 { font-size: 17px; }
+.trace { margin: 6px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.trace .why { color: var(--navy-2); list-style: none; margin-left: -18px; margin-top: 4px; }
+.trace .err { color: var(--red); }
+.sent { padding: 4px 0; border-top: 1px dashed var(--line); }
+.lead-list li .link { flex: none; }

@@ -35,6 +35,7 @@ export interface Lead {
   score?: Score;
   unsubscribed_at?: string;
   unsubscribe_pending?: boolean; // LLM만 판단했고 확신도가 0.9 미만 → 사람이 확인할 때까지 전화 보류
+  pages?: string[]; // 이 회사를 조사하려고 열어 둔 페이지(기사 등). 다시 열면 같은 회사 카드를 보여 준다
   created_at: string;
   updated_at: string;
 }

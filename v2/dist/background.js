@@ -75,72 +75,14 @@ var db = {
     return backend.get(ks);
   }
 };
-function nowIso() {
-  return (/* @__PURE__ */ new Date()).toISOString();
-}
-
-// src/lib/todo.ts
-async function todoCounts(now = /* @__PURE__ */ new Date()) {
-  const [pending, calls] = await Promise.all([
-    db.list("message", (m) => m.status === "pending_approval"),
-    db.list("call", (c) => c.status === "scheduled")
-  ]);
-  const due = calls.filter((c) => new Date(c.due_at) <= now);
-  return { pending: pending.length, due: due.length, dueCalls: due };
-}
 
 // src/background.ts
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => void 0);
-  chrome.contextMenus.create({ id: "capture-lead", title: "SDR \uC5D0\uC774\uC804\uD2B8: \uC774 \uD68C\uC0AC\uB97C \uB9AC\uB4DC\uB85C \uCD94\uAC00", contexts: ["page", "selection", "link"] });
-  chrome.alarms.create("tick", { periodInMinutes: 1 });
-  refresh();
-});
-chrome.runtime.onStartup.addListener(() => {
-  chrome.alarms.create("tick", { periodInMinutes: 1 });
-  refresh();
-});
-chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === "tick") refresh();
-});
-chrome.storage.onChanged.addListener((changes) => {
-  if (Object.keys(changes).some((k) => k.startsWith("message:") || k.startsWith("call:"))) updateBadge();
-});
-async function updateBadge() {
-  const { pending, due } = await todoCounts();
-  const n = pending + due;
-  await chrome.action.setBadgeText({ text: n ? String(n) : "" });
-  await chrome.action.setBadgeBackgroundColor({ color: due ? "#DC2626" : "#1E3A5F" });
-  await chrome.action.setTitle({ title: `SDR \uC5D0\uC774\uC804\uD2B8 \u2014 \uC2B9\uC778 \uB300\uAE30 ${pending}\uAC74, \uC804\uD654\uD560 \uC2DC\uAC04 ${due}\uAC74` });
-}
-async function refresh() {
-  try {
-    const { dueCalls } = await todoCounts();
-    for (const c of dueCalls) {
-      if (c.notified_at) continue;
-      const lead = await db.get("lead", c.lead_id);
-      chrome.notifications.create(`call:${c.id}`, {
-        type: "basic",
-        iconUrl: "icons/icon128.png",
-        title: "\uC804\uD654\uD560 \uC2DC\uAC04\uC785\uB2C8\uB2E4",
-        message: `${lead?.company_name ?? ""} ${lead?.name ?? ""}\uB2D8 \u2014 \uCCAB \uBA54\uC77C \uD314\uB85C\uC5C5 (\uC218\uC2E0 \uD655\uC778 \xB7 \uBBF8\uD305 \uC2DC\uAE30 \xB7 Compelling Reason)`,
-        priority: 2
-      });
-      await db.patch("call", c.id, { notified_at: nowIso() });
-    }
-    await updateBadge();
-  } catch (e) {
-    console.warn("SDR \uC5D0\uC774\uC804\uD2B8 \uD655\uC778 \uC2E4\uD328", e);
-  }
-}
-chrome.notifications.onClicked.addListener(async (id) => {
-  if (!id.startsWith("call:")) return;
-  await db.setRaw("ui:open", { view: "calls", id: id.slice(5), at: Date.now() });
-  const win = await chrome.windows.getLastFocused();
-  if (win.id != null) chrome.sidePanel.open({ windowId: win.id }).catch(() => void 0);
+  chrome.contextMenus.create({ id: "research-company", title: "SDR \uC5D0\uC774\uC804\uD2B8\uB85C \uC774 \uD68C\uC0AC \uC870\uC0AC", contexts: ["page", "selection"] });
 });
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== "capture-lead" || !tab?.id) return;
+  if (info.menuItemId !== "research-company" || !tab?.id) return;
   chrome.sidePanel.open({ tabId: tab.id }).catch(() => void 0);
-  await db.setRaw("ui:capture", { url: info.linkUrl || tab.url, title: tab.title, selection: info.selectionText ?? "", tabId: tab.id, at: Date.now() });
+  await db.setRaw("ui:capture", { url: tab.url, selection: info.selectionText ?? "", at: Date.now() });
 });

@@ -44,7 +44,7 @@ export class NaverNewsClient {
   } as const;
   private url: string;
   private headers: Record<string, string>;
-  constructor(clientId: string, clientSecret: string, api: "hub" | "legacy" = "hub", private fetcher: typeof fetch = fetch) {
+  constructor(clientId: string, clientSecret: string, api: "hub" | "legacy" = "hub", private fetcher: typeof fetch = (...a) => fetch(...a)) {
     const [url, idH, secH] = NaverNewsClient.ENDPOINTS[api];
     this.url = url;
     this.headers = { [idH]: clientId, [secH]: clientSecret };
@@ -80,7 +80,7 @@ export class NaverNewsClient {
 }
 
 export class GoogleNewsClient {
-  constructor(private fetcher: typeof fetch = fetch) {}
+  constructor(private fetcher: typeof fetch = (...a) => fetch(...a)) {}
   async search(query: string): Promise<Article[]> {
     const q = new URLSearchParams({ q: `${query} when:${MAX_AGE_DAYS}d`, hl: "ko", gl: "KR", ceid: "KR:ko" });
     const resp = await this.fetcher(`https://news.google.com/rss/search?${q}`, { signal: AbortSignal.timeout(15000) });

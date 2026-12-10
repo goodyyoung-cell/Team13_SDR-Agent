@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import { makeLLM } from "../agent/llm";
-import { resetData } from "../lib/actions";
-import { getSettings, saveSettings } from "../lib/store";
-import type { Settings as S } from "../lib/types";
+import { resetData, setLessonStatus } from "../lib/actions";
+import { db, getSettings, saveSettings } from "../lib/store";
+import type { Lesson, Settings as S } from "../lib/types";
 import { DartClient } from "../tools/dart";
 import { GoogleNewsClient, NaverNewsClient } from "../tools/news";
-import { useToast } from "./components";
+import { kstTime, useToast } from "./components";
+import { useLive } from "./hooks";
 
 type Check = { state: "idle" | "busy" | "ok" | "err"; msg?: string };
 
-export function Settings() {
+export function Settings({ onClose }: { onClose?: () => void }) {
   const toast = useToast();
   const [s, setS] = useState<S | null>(null);
   const [checks, setChecks] = useState<Record<string, Check>>({});
@@ -21,6 +22,7 @@ export function Settings() {
   const save = async () => {
     await saveSettings(s);
     toast("설정을 저장했습니다");
+    onClose?.();
   };
   const check = async (name: string, fn: () => Promise<string>) => {
     await saveSettings(s);
@@ -139,9 +141,9 @@ export function Settings() {
       </section>
 
       <section className="card form">
-        <h3>메일·전화</h3>
+        <h3>메일</h3>
         <label>
-          내 이름 (승인·통화 기록, 콜 스크립트 인사말)
+          내 이름 (승인 기록, 콜 스크립트 인사말)
           <input value={s.sdr_name} onChange={set("sdr_name")} placeholder="예: 김영업" />
         </label>
         <label>
@@ -156,30 +158,19 @@ export function Settings() {
           미팅 예약 링크 (메일 끝 CTA)
           <input value={s.booking_url} onChange={set("booking_url")} placeholder="https://..." />
         </label>
-        <div className="row2">
-          <label>
-            전화까지 (분)
-            <input type="number" min={0} value={s.call_delay_minutes} onChange={set("call_delay_minutes")} />
-          </label>
-          <label>
-            전화 시간대 (시, 평일)
-            <span className="row">
-              <input type="number" min={0} max={23} value={s.call_hours_start} onChange={set("call_hours_start")} /> ~
-              <input type="number" min={1} max={24} value={s.call_hours_end} onChange={set("call_hours_end")} />
-            </span>
-          </label>
-        </div>
         <label>
           리서치 최대 단계
           <input type="number" min={4} max={30} value={s.max_steps_research} onChange={set("max_steps_research")} />
         </label>
       </section>
 
+      <Lessons />
+
       <div className="row sticky-save">
         <button
           className="btn danger-ghost small"
           onClick={async () => {
-            if (!confirm("리드·메일·전화·기록·지침을 모두 지울까요? (설정과 키는 남깁니다)")) return;
+            if (!confirm("조사한 회사·메일·기록·지침을 모두 지울까요? (설정과 키는 남깁니다)")) return;
             await resetData();
             toast("데이터를 모두 지웠습니다");
           }}
@@ -192,5 +183,34 @@ export function Settings() {
         </button>
       </div>
     </div>
+  );
+}
+
+/** 배운 작성 지침: 담당자의 수정·반려·대화형 피드백에서 뽑아 다음 초안에 반영한다 */
+function Lessons() {
+  const { data } = useLive(async () => (await db.list<Lesson>("lesson")).sort((a, b) => b.created_at.localeCompare(a.created_at)));
+  const SRC = { edit: "수정에서", reject: "반려에서", chat: "대화에서" };
+  return (
+    <section className="card form">
+      <h3>배운 작성 지침</h3>
+      <p className="muted small">초안을 고치거나 반려하거나 "이렇게 고쳐 줘"라고 말하면, 다음 메일에도 통하는 지침을 뽑아 다음 초안부터 반영합니다. 모델을 다시 학습시키지 않으며, 근거 규칙·수신 거부·승인 같은 안전장치가 지침보다 우선합니다.</p>
+      {!data?.length && <p className="muted small">아직 배운 지침이 없습니다.</p>}
+      <ul className="lessons">
+        {data?.map((l) => (
+          <li key={l.id} className={l.status}>
+            <div className="grow">
+              <b>{l.text}</b>
+              <div className="muted small">
+                {SRC[l.source]} · {kstTime(l.created_at)}
+                {l.why && ` · 근거: ${l.why}`}
+              </div>
+            </div>
+            <label className="switch small">
+              <input type="checkbox" checked={l.status === "active"} onChange={(e) => setLessonStatus(l.id, e.target.checked ? "active" : "disabled")} /> 사용
+            </label>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

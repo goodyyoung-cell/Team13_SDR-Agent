@@ -53,6 +53,22 @@ describe("에이전트 루프", () => {
     expect(toolMsgs[1].content.error).toContain("없는 도구");
   });
 
+  it("단계 한도에 닿으면 조사 도구를 막고 결과 제출만 시킨다", async () => {
+    const llm = new ScriptedLLM([call("echo", {}), call("echo", {}), call("echo", {}), call("done", { ok: 1 })]);
+    const r = await runAgent(llm, "s", "g", [
+      { name: "echo", description: "", input_schema: {}, fn: () => ({}) },
+      { name: "done", description: "", input_schema: {}, fn: (a) => a, terminal: true },
+    ], { workflow: "t", max_steps: 2 });
+    expect(r.stop_reason).toBe("terminal_tool");
+    expect(r.terminal_output).toEqual({ ok: 1 });
+    const third = llm.calls[2];
+    expect(third[third.length - 1]).toMatchObject({ role: "user" });
+    expect(third[third.length - 1].text).toContain("단계 한도");
+    // 한도 뒤의 조사 도구 호출은 실행하지 않고 오류로 돌려준다
+    const blocked = llm.calls[3].filter((m) => m.role === "tool").pop()!.tool_results![0];
+    expect(blocked.is_error).toBe(true);
+  });
+
   it("잘린 응답의 도구 호출은 실행하지 않는다", async () => {
     let ran = false;
     const llm = new ScriptedLLM([{ ...call("t", {}), truncated: true }]);

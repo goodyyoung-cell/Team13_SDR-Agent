@@ -1,1 +1,0 @@
-import{c as e,j as s,T as t,S as r}from"./styles-BZ-2tO2e.js";e.createRoot(document.getElementById("root")).render(s.jsx(t,{children:s.jsxs("div",{className:"options-wrap",children:[s.jsx("h1",{children:"SDR 에이전트 설정"}),s.jsx(r,{})]})}));
