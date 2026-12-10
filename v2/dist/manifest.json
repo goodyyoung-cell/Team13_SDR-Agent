@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "SDR 에이전트 (Team 13)",
+  "short_name": "SDR 에이전트",
+  "version": "2.0.0",
+  "description": "B2B SaaS 영업의 리서치·첫 메일·전화 팔로업·답장 분류·인계를 돕는 AI SDR 에이전트. 서버 없이 브라우저 안에서 동작합니다.",
+  "minimum_chrome_version": "120",
+  "action": { "default_title": "SDR 에이전트 열기" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "options_page": "options.html",
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["sidePanel", "storage", "unlimitedStorage", "alarms", "notifications", "contextMenus", "scripting", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+}
